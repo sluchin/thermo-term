@@ -88,6 +88,61 @@ scripts/cloud-docker.sh start        # Docker のデーモンを起動する
 - 確認した: `format-fix` `format` `analyze` `build` `test` `coverage` (`core` の行と分岐が 100%) `docs`。全て成功。
 - **未確認**: 実機での USB の通信 (使用許可、CDC ACM のバルク転送。制御線を動かさなくてもシェルが応答するか)、Zephyr のシェルの引用符 (`\"` と `\\`) の扱い、日本語の SSID、テザリングへの接続、CI。
 
+## ホストでビルドする (Docker を使わない)
+
+JDK 17 と Android SDK をホストに入れると、Gradle で直接ビルドして、実機に入れられます。通常は Docker でビルドします。
+
+### Android SDK (cmdline-tools) のインストール
+
+SDK は `~/Android/Sdk` に入れます。
+
+1. JDK 17 を入れます (例: `sudo apt install openjdk-17-jdk`)。JRE だけでは `javac` がなく、ビルドできません。
+2. [Android Studio のダウンロードページ](https://developer.android.com/studio#command-line-tools-only) の「Command line tools only」から、Linux 用の `commandlinetools-linux-<版>_latest.zip` をダウンロードします。
+3. `cmdline-tools/latest/` の配置になるように展開します。
+
+   ```bash
+   mkdir -p ~/Android/Sdk/cmdline-tools
+   cd ~/Android/Sdk/cmdline-tools
+   unzip ~/Downloads/commandlinetools-linux-*_latest.zip
+   mv cmdline-tools latest
+   ```
+
+   `~/Android/Sdk/cmdline-tools/latest/bin/sdkmanager` ができれば成功です。
+
+4. ライセンスに同意して、必要なパッケージを入れます。版は `app/build.gradle.kts` の `compileSdk` と `buildToolsVersion` に合わせます。
+
+   ```bash
+   export ANDROID_HOME=~/Android/Sdk
+   $ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager --licenses
+   $ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager "platforms;android-37" "build-tools;37.0.0" "platform-tools"
+   ```
+
+   パッケージ名が見つからないときは `sdkmanager --list` で確認します。
+
+5. プロジェクトに SDK の場所を教えます。`local.properties` は `.gitignore` の対象です。ほかの設定が入っていることがあるので、追記します。
+
+   ```bash
+   echo "sdk.dir=$HOME/Android/Sdk" >> local.properties
+   ```
+
+### ビルドと実機へのインストール
+
+```bash
+./gradlew -Dorg.gradle.java.home=/usr/lib/jvm/java-17-openjdk-amd64 :app:installDebug
+```
+
+- 既定の JDK が 17 でないときだけ、`-Dorg.gradle.java.home` が要ります。
+- 署名が違う同じパッケージ (`jp.thermoterm.app`) が端末にあると、`INSTALL_FAILED_UPDATE_INCOMPATIBLE` で失敗します。この場合はアンインストールして入れ直します。
+- アンインストールすると、アプリのデータが消えます。端末の旧版が debuggable なら、データを退避して戻せます。
+
+  ```bash
+  # 退避 (アンインストールの前)
+  adb exec-out run-as jp.thermoterm.app tar cf - databases files shared_prefs > data.tar
+  adb uninstall jp.thermoterm.app
+  # 入れ直したあとに戻す
+  adb shell "run-as jp.thermoterm.app tar xf -" < data.tar
+  ```
+
 ## ログを見る
 
 アプリのログは、Android の logcat に出ます (`app/src/main/kotlin/jp/thermoterm/app/AppLog.kt`)。タグは機能ごとです (`Usb`、`Ble`)。
